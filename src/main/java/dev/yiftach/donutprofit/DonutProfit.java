@@ -1,6 +1,9 @@
 package dev.yiftach.donutprofit;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.IdentityHashMap;
 import java.util.ArrayDeque;
 import java.util.Locale;
 import java.util.OptionalDouble;
@@ -23,6 +26,8 @@ public class DonutProfit implements ClientModInitializer {
     private long lastTime;
     private final ArrayDeque<String> moneyLines = new ArrayDeque<>();
 
+    private final IdentityHashMap<Field, Object> seen = new IdentityHashMap<>();
+
     @Override
     public void onInitializeClient() {
         // New session on join. A quick reconnect or server switch (under 60s) keeps the total.
@@ -30,7 +35,9 @@ public class DonutProfit implements ClientModInitializer {
             if (System.currentTimeMillis() - lastOnline > 60_000) profit = 0;
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            if (onDonut()) lastOnline = System.currentTimeMillis();
+            if (!onDonut()) return;
+            lastOnline = System.currentTimeMillis();
+            readScreenText(client.gui);
         });
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> onMessage(message.getString(), overlay));
 
@@ -48,6 +55,7 @@ public class DonutProfit implements ClientModInitializer {
             ClientCommands.literal("profit")
                 .then(ClientCommands.literal("reset").executes(c -> { profit = 0; return 1; }))
                 .then(ClientCommands.literal("log").executes(c -> {
+                    c.getSource().sendFeedback(Component.literal("Donut Profit v2, money lines: " + moneyLines.size()));
                     moneyLines.forEach(l -> c.getSource().sendFeedback(Component.literal(l)));
                     return 1;
                 }))
@@ -61,6 +69,31 @@ public class DonutProfit implements ClientModInitializer {
     private int manual(String amount, String sign) {
         Money.parse(sign + "$" + amount).ifPresent(v -> profit += v);
         return 1;
+    }
+
+    // Text drawn over the hotbar or in mid-screen (where /sell shows the amount) does not always
+    // arrive as a chat message, so read it straight from the HUD's text fields.
+    private void readScreenText(Object screen) {
+        for (Class<?> type = screen.getClass(); type != Object.class; type = type.getSuperclass()) {
+            for (Field field : type.getDeclaredFields()) {
+                if (Modifier.isStatic(field.getModifiers())) continue;
+                try {
+                    boolean isText = Component.class.isAssignableFrom(field.getType());
+                    boolean isHud = field.getType().getSimpleName().equals("Hud");
+                    if (!isText && !isHud) continue;
+                    field.setAccessible(true);
+                    Object value = field.get(screen);
+                    if (value == null) continue;
+                    if (isHud) {
+                        readScreenText(value);
+                    } else if (seen.put(field, value) != value) {
+                        onMessage(((Component) value).getString(), true);
+                    }
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    // A field that cannot be read is skipped.
+                }
+            }
+        }
     }
 
     private static boolean onDonut() {
