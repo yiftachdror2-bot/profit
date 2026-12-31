@@ -21,6 +21,8 @@ public final class Money {
 
     // Every rule must match from the start of the line, so chat typed by players ("Bob: ...") is ignored.
     private static final List<Rule> RULES = List.of(
+        // /sell shows just the amount, e.g. "$360"
+        rule("^\\$\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*([kKmMbBtT])?$", 1),
         rule("^" + NAME + " paid you" + AMT, 1),
         rule("^you paid " + NAME + AMT, -1),
         rule("^you (?:bought|purchased) .{1,60}? for" + AMT, -1),
