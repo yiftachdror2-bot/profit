@@ -38,6 +38,18 @@ public final class Money {
         return Normalizer.normalize(s.replaceAll("§.", ""), Normalizer.Form.NFKC).strip();
     }
 
+    private static final Pattern ANY_AMOUNT = Pattern.compile("\\$" + AMT.replace("\\s*\\$?", ""));
+    private static final Pattern NOT_A_SALE =
+        Pattern.compile("[:\u00BB>]|\\b(paid|pay|bought|balance|bal|price|worth)\\b", Pattern.CASE_INSENSITIVE);
+
+    /** Used only right after /sell: any "$amount" that is not chat, a payment, a purchase or a balance. */
+    public static OptionalDouble sale(String message) {
+        String text = clean(message);
+        Matcher m = ANY_AMOUNT.matcher(text);
+        if (NOT_A_SALE.matcher(text).find() || !m.find()) return OptionalDouble.empty();
+        return parse("+$" + m.group(1) + (m.group(2) == null ? "" : m.group(2)));
+    }
+
     public static OptionalDouble parse(String message) {
         String text = clean(message);
         for (Rule r : RULES) {
