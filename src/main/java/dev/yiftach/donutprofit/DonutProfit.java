@@ -12,6 +12,7 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallba
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
@@ -24,6 +25,7 @@ public class DonutProfit implements ClientModInitializer {
     private String lastText = "";
     private boolean lastOverlay;
     private long lastTime;
+    private long sellUntil;
     private final ArrayDeque<String> moneyLines = new ArrayDeque<>();
 
     private final IdentityHashMap<Field, Object> seen = new IdentityHashMap<>();
@@ -41,11 +43,16 @@ public class DonutProfit implements ClientModInitializer {
         });
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> onMessage(message.getString(), overlay));
 
+        // After /sell, any money amount the server shows counts as income, whatever the wording.
+        ClientSendMessageEvents.COMMAND.register(command -> {
+            if (command.toLowerCase(Locale.ROOT).startsWith("sell")) sellUntil = System.currentTimeMillis() + 120_000;
+        });
+
         HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("donutprofit", "profit"), (graphics, delta) -> {
             if (!onDonut()) return;
             Minecraft mc = Minecraft.getInstance();
             String sign = profit > 0 ? "+" : profit < 0 ? "-" : "";
-            String line = "Profit: " + sign + "$" + String.format(Locale.US, "%,.0f", Math.abs(profit));
+            String line = "Profit v3: " + sign + "$" + String.format(Locale.US, "%,.0f", Math.abs(profit));
             int color = profit > 0 ? 0xFF55FF55 : profit < 0 ? 0xFFFF5555 : 0xFFFFFFFF;
             graphics.text(mc.font, line, graphics.guiWidth() - mc.font.width(line) - 6, 6, color);
         });
@@ -55,7 +62,7 @@ public class DonutProfit implements ClientModInitializer {
             ClientCommands.literal("profit")
                 .then(ClientCommands.literal("reset").executes(c -> { profit = 0; return 1; }))
                 .then(ClientCommands.literal("log").executes(c -> {
-                    c.getSource().sendFeedback(Component.literal("Donut Profit v2, money lines: " + moneyLines.size()));
+                    c.getSource().sendFeedback(Component.literal("Donut Profit v3, money lines: " + moneyLines.size()));
                     moneyLines.forEach(l -> c.getSource().sendFeedback(Component.literal(l)));
                     return 1;
                 }))
@@ -105,9 +112,11 @@ public class DonutProfit implements ClientModInitializer {
         if (!onDonut()) return;
         String text = Money.clean(raw);
         OptionalDouble change = Money.parse(text);
+        boolean selling = System.currentTimeMillis() < sellUntil;
+        if (change.isEmpty() && selling) change = Money.sale(text);
 
         // Keep recent lines that mention money, so unrecognised wording can be found with /profit log.
-        if (text.contains("$")) {
+        if (text.contains("$") || (selling && !text.isBlank())) {
             moneyLines.addLast((change.isPresent() ? "[OK] " : "[??] ") + text);
             if (moneyLines.size() > 10) moneyLines.removeFirst();
         }
